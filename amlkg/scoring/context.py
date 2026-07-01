@@ -240,6 +240,7 @@ def context_score(
     kyc_inc: float = 0.5,
     history_change: float = 0.5,
     weights: Optional[Mapping[str, float]] = None,
+    geometric_contradiction: float | None = None,
 ) -> float:
     """Weighted average of the four context sub-scores."""
     parts = {
@@ -249,6 +250,9 @@ def context_score(
         "history_change": history_change,
     }
     w = dict(weights) if weights else {"self_dev": 0.30, "peer_dev": 0.20, "kyc_inc": 0.40, "history_change": 0.10}
+    if geometric_contradiction is not None:
+        parts["geometric_contradiction"] = clamp01(geometric_contradiction)
+        w.setdefault("geometric_contradiction", 0.20)
     total = sum(w.get(k, 0.0) for k in parts)
     if total == 0:
         return 0.5

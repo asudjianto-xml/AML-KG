@@ -7,6 +7,14 @@ from amlkg.typologies.base import MatchResult
 
 
 def investigator_report(kg: TransactionKG, match: MatchResult) -> str:
+    geometric_metrics = {
+        k: v for k, v in match.metrics.items()
+        if isinstance(v, (int, float)) and ("geometric" in k or k.startswith("path_"))
+    }
+    geometric_evidence = {
+        k: v for k, v in match.evidence_subscores.items()
+        if "geometric" in k
+    }
     lines = [
         f"Typology: {match.typology_name}",
         f"Customer: {match.customer_name} ({match.customer_id})",
@@ -20,6 +28,12 @@ def investigator_report(kg: TransactionKG, match: MatchResult) -> str:
         lines += ["", "Evidence sub-scores:"]
         for k, v in match.evidence_subscores.items():
             lines.append(f"  - {k}: {v:.2f}")
+    if geometric_metrics or geometric_evidence:
+        lines += ["", "Geometric signals:"]
+        for k, v in geometric_evidence.items():
+            lines.append(f"  - {k}: {v:.2f}")
+        for k, v in geometric_metrics.items():
+            lines.append(f"  - {k}: {v:.3f}")
     lines += ["", "Hard gates passed:"]
     for g in match.hard_gates_passed:
         lines.append(f"  - {g}")

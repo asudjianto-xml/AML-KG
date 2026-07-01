@@ -10,7 +10,7 @@ Usage:
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from typing import TYPE_CHECKING, Dict, List, Optional
 
 import networkx as nx
 import pandas as pd
@@ -31,6 +31,12 @@ from amlkg.typologies.trade_mismatch import TradeMismatchMatcher
 from amlkg.typologies.treasury_concentration import TreasuryConcentrationMatcher
 from amlkg.typologies.vendor_ring import VendorRingMatcher
 
+if TYPE_CHECKING:
+    from amlkg.gms.calibrate import GeometricCalibrationSuite
+    from amlkg.gms.ownership import OwnershipScorer
+    from amlkg.gms.rotor import RotorFlowScorer
+    from amlkg.gms.score import GeometricScorer
+
 
 MATCHER_CLASSES: List[type[Matcher]] = [
     RapidPassThroughMatcher,
@@ -48,12 +54,36 @@ MATCHER_CLASSES: List[type[Matcher]] = [
 ]
 
 
-def build_matchers(er_graph: Optional[nx.Graph] = None) -> List[Matcher]:
+def build_matchers(
+    er_graph: Optional[nx.Graph] = None,
+    *,
+    geometric_scorer: Optional["GeometricScorer"] = None,
+    geometric_calibration: Optional["GeometricCalibrationSuite"] = None,
+    ownership_scorer: Optional["OwnershipScorer"] = None,
+    rotor_flow_scorer: Optional["RotorFlowScorer"] = None,
+) -> List[Matcher]:
     """Instantiate every registered matcher, sharing a single ER graph."""
-    return [cls(er_graph=er_graph) for cls in MATCHER_CLASSES]
+    return [
+        cls(
+            er_graph=er_graph,
+            geometric_scorer=geometric_scorer,
+            geometric_calibration=geometric_calibration,
+            ownership_scorer=ownership_scorer,
+            rotor_flow_scorer=rotor_flow_scorer,
+        )
+        for cls in MATCHER_CLASSES
+    ]
 
 
-def run_all_matchers(kg: TransactionKG, use_kg_engine: bool = True) -> List[MatchResult]:
+def run_all_matchers(
+    kg: TransactionKG,
+    use_kg_engine: bool = True,
+    *,
+    geometric_scorer: Optional["GeometricScorer"] = None,
+    geometric_calibration: Optional["GeometricCalibrationSuite"] = None,
+    ownership_scorer: Optional["OwnershipScorer"] = None,
+    rotor_flow_scorer: Optional["RotorFlowScorer"] = None,
+) -> List[MatchResult]:
     """Run every matcher against `kg` and return a flat list of MatchResults.
 
     When `use_kg_engine` is True (default), the call dispatches through the
@@ -65,10 +95,25 @@ def run_all_matchers(kg: TransactionKG, use_kg_engine: bool = True) -> List[Matc
         from amlkg.kg.adapter import adapt
         from amlkg.typologies_kg import run_all_definitions
 
-        return adapt(kg, run_all_definitions(kg))
+        return adapt(
+            kg,
+            run_all_definitions(
+                kg,
+                geometric_scorer=geometric_scorer,
+                geometric_calibration=geometric_calibration,
+                ownership_scorer=ownership_scorer,
+                rotor_flow_scorer=rotor_flow_scorer,
+            ),
+        )
 
     er = build_er_graph(kg)
-    matchers = build_matchers(er_graph=er)
+    matchers = build_matchers(
+        er_graph=er,
+        geometric_scorer=geometric_scorer,
+        geometric_calibration=geometric_calibration,
+        ownership_scorer=ownership_scorer,
+        rotor_flow_scorer=rotor_flow_scorer,
+    )
     out: List[MatchResult] = []
     for m in matchers:
         out.extend(m.match(kg))

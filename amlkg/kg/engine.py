@@ -14,7 +14,7 @@ The same constraint evaluator and scorer run for all four pattern kinds.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 import networkx as nx
 import pandas as pd
@@ -33,6 +33,12 @@ from amlkg.kg.typology_def import TypologyDefinition
 from amlkg.scoring.components import StructuralEvidence, path_score as _path_score_fn
 from amlkg.scoring.evidence import evidence_score as _evidence_score
 from amlkg.scoring.primitives import clamp01, weighted_average
+
+if TYPE_CHECKING:
+    from amlkg.gms.calibrate import GeometricCalibrationSuite
+    from amlkg.gms.ownership import OwnershipScorer
+    from amlkg.gms.rotor import RotorFlowScorer
+    from amlkg.gms.score import GeometricScorer
 
 
 # ----- public match container -----
@@ -351,12 +357,17 @@ def _expand_aggregate(pattern: Pattern, kg: TransactionKG) -> List[Binding]:
 class DetectionEngine:
     kg: TransactionKG
     er_graph: Optional[nx.Graph] = None
+    geometric_scorer: Optional["GeometricScorer"] = None
+    geometric_calibration: Optional["GeometricCalibrationSuite"] = None
+    ownership_scorer: Optional["OwnershipScorer"] = None
+    rotor_flow_scorer: Optional["RotorFlowScorer"] = None
 
     def __post_init__(self) -> None:
         if self.er_graph is None:
             self.er_graph = build_er_graph(self.kg)
         # Cache on kg so ER-aware constraints can reuse it
         object.__setattr__(self.kg, "_er_graph_cache", self.er_graph)
+        object.__setattr__(self.kg, "_rotor_flow_scorer_cache", self.rotor_flow_scorer)
 
     def run(self, definition: TypologyDefinition) -> List[EngineMatch]:
         bindings = self._expand(definition.pattern)
@@ -427,15 +438,36 @@ class DetectionEngine:
             if definition.path_subscore_resolver
             else {}
         )
-        path_s = _path_score_fn(path_subscores, spec.path_weights) if path_subscores else 0.5
+        geometric_circularity = path_subscores.get("geometric_circularity") if path_subscores else None
+        path_s = (
+            _path_score_fn(
+                path_subscores,
+                spec.path_weights,
+                geometric_circularity=geometric_circularity,
+            )
+            if path_subscores
+            else 0.5
+        )
 
         # 5. Context score (paper §9.6) — using engine defaults for now; per-typology resolver can override
-        ctx_s = self._context_score(binding, definition)
+        geometric_context = self._geometric_context(binding, definition, customer_id, evidence_nodes)
+        ctx_s = self._context_score(binding, definition, geometric_context=geometric_context)
 
         # 6. Evidence score (paper §9.7) — driven by evidence_nodes and txn_ids
+        from amlkg.gms.fusion import geometric_evidence_inputs
+
+        geometric = geometric_evidence_inputs(
+            customer_id=customer_id,
+            typology_id=definition.typology_id,
+            evidence_nodes=evidence_nodes,
+            scorer=self.geometric_scorer,
+            calibration=self.geometric_calibration,
+        )
         ev_subs, ev_s = _evidence_score(
             kg, evidence_nodes=evidence_nodes, txn_ids=txn_ids, er_graph=self.er_graph,
             weights=spec.evidence_weights,
+            geometric_plausibility=geometric.get("geometric_plausibility"),
+            geometric_er=geometric.get("geometric_er"),
         )
 
         # 7. Weighted final score (paper §9.2)
@@ -470,6 +502,12 @@ class DetectionEngine:
                 "structural_optional_present": ",".join(present_optional),
                 "constraint_pass_count": sum(1 for r in constraint_results if r.passed),
                 "constraint_total": len(constraint_results),
+                **{
+                    f"path_{k}": v
+                    for k, v in path_subscores.items()
+                    if isinstance(v, (int, float))
+                },
+                **geometric_context,
             },
             constraint_results=constraint_results,
             structural_optional_present=present_optional,
@@ -542,7 +580,31 @@ class DetectionEngine:
                 out.extend(x for x in v if isinstance(x, str))
         return sorted(set(out))
 
-    def _context_score(self, binding: Binding, definition: TypologyDefinition) -> float:
+    def _geometric_context(
+        self,
+        binding: Binding,
+        definition: TypologyDefinition,
+        customer_id: str,
+        evidence_nodes: List[str],
+    ) -> Dict[str, float]:
+        from amlkg.gms.fusion import geometric_context_inputs
+
+        return geometric_context_inputs(
+            self.kg,
+            customer_id=customer_id,
+            evidence_nodes=evidence_nodes or self._binding_nodes(binding),
+            scorer=self.geometric_scorer,
+            calibration=self.geometric_calibration,
+            ownership_scorer=self.ownership_scorer,
+        )
+
+    def _context_score(
+        self,
+        binding: Binding,
+        definition: TypologyDefinition,
+        *,
+        geometric_context: Mapping[str, float] | None = None,
+    ) -> float:
         """Default context-score recipe: use KYC inconsistency on the binding's terminal node if we
         can identify one, else return neutral 0.5. Per-typology resolvers can override later.
         """
@@ -572,7 +634,13 @@ class DetectionEngine:
             observed_amount=observed_amount,
         )
         peer_dev = peer_deviation_score(observed_amount or 0.0, peer_volumes(kg, customer_id))
-        return context_score(self_dev=0.5, peer_dev=peer_dev, kyc_inc=kyc_inc, history_change=customer_history_change_score(kg, customer_id))
+        return context_score(
+            self_dev=0.5,
+            peer_dev=peer_dev,
+            kyc_inc=kyc_inc,
+            history_change=customer_history_change_score(kg, customer_id),
+            geometric_contradiction=(geometric_context or {}).get("geometric_contradiction"),
+        )
 
 
 __all__ = ["DetectionEngine", "EngineMatch"]

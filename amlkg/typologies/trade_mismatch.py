@@ -84,11 +84,17 @@ class TradeMismatchMatcher(Matcher):
                 counterparty_id=t.dst_id,
                 narrative=str(t.narrative),
             )
-            ctx_s = context_score(self_dev=0.5, peer_dev=peer_dev, kyc_inc=kyc_inc, history_change=customer_history_change_score(kg, cust))
-
             txn_ids = [t.txn_id]
             evidence_nodes = kg.evidence_nodes_for_txns(txn_ids)
-            ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids)
+            geo_context = self._geometric_context_inputs(kg, customer_id=cust, evidence_nodes=evidence_nodes)
+            ctx_s = context_score(
+                self_dev=0.5,
+                peer_dev=peer_dev,
+                kyc_inc=kyc_inc,
+                history_change=customer_history_change_score(kg, cust),
+                geometric_contradiction=geo_context.get("geometric_contradiction"),
+            )
+            ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids, customer_id=cust)
 
             present_optional = []
             if risk >= c["high_risk"]:
@@ -120,6 +126,7 @@ class TradeMismatchMatcher(Matcher):
                     "counterparty_age_days": age,
                     "amount_multiple": amount_multiple,
                     "structural_optional_present": ",".join(present_optional),
+                    **geo_context,
                 },
                 explanation=explanation,
                 hard_gates_passed=gate_result.passed,

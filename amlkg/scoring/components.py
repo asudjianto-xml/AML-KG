@@ -51,7 +51,13 @@ class StructuralEvidence:
         return clamp01(num / den) if den else 0.0
 
 
-def path_score(subscores: Mapping[str, float], weights: Mapping[str, float]) -> float:
+def path_score(
+    subscores: Mapping[str, float],
+    weights: Mapping[str, float],
+    *,
+    geometric_circularity: float | None = None,
+    geometric_weight: float = 0.20,
+) -> float:
     """Paper §9.5 weighted path score.
 
     `subscores` provides the values for whichever of the six components the matcher
@@ -63,7 +69,12 @@ def path_score(subscores: Mapping[str, float], weights: Mapping[str, float]) -> 
     """
     from amlkg.scoring.primitives import weighted_average
 
-    return weighted_average(dict(subscores), dict(weights))
+    score_map = dict(subscores)
+    weight_map = dict(weights)
+    if geometric_circularity is not None:
+        score_map["geometric_circularity"] = clamp01(geometric_circularity)
+        weight_map.setdefault("geometric_circularity", geometric_weight)
+    return weighted_average(score_map, weight_map)
 
 
 def amount_preservation_score(ratio: float, threshold: float, softness: float = 0.20) -> float:

@@ -84,16 +84,17 @@ class TreasuryConcentrationMatcher(Matcher):
                 "circularity": smooth_threshold_high(related_share, 0.30, softness=0.30),
             })
 
+            txn_ids = disb.txn_id.tolist()
+            evidence_nodes = kg.evidence_nodes_for_txns(txn_ids)
+            geo_context = self._geometric_context_inputs(kg, customer_id=cust, evidence_nodes=evidence_nodes)
             ctx_s = context_score(
                 self_dev=0.5,
                 peer_dev=0.5,
                 kyc_inc=smooth_threshold_high(related_share, 0.20, softness=0.40),
                 history_change=customer_history_change_score(kg, cust),
+                geometric_contradiction=geo_context.get("geometric_contradiction"),
             )
-
-            txn_ids = disb.txn_id.tolist()
-            evidence_nodes = kg.evidence_nodes_for_txns(txn_ids)
-            ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids)
+            ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids, customer_id=cust)
 
             present_optional = []
             if related_share >= 0.30:
@@ -121,6 +122,7 @@ class TreasuryConcentrationMatcher(Matcher):
                     "related_or_offshore_share": related_share,
                     "beneficiary_count": int(len(disb)),
                     "structural_optional_present": ",".join(present_optional),
+                    **geo_context,
                 },
                 explanation=explanation,
                 hard_gates_passed=gate_result.passed,

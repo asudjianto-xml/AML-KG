@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 
@@ -532,12 +533,129 @@ def _control_documents() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def build_synthetic_dataset(include_controls: bool = True) -> SyntheticDataset:
+# Per-country attribute profiles for synthetic negatives:
+# (sampling weight, risk_score range, age_days range). Risk and country are
+# correlated but overlap deliberately, so the attribute operators must represent
+# them as separate axes rather than collapse country onto risk.
+_COUNTRY_PROFILE: dict[str, tuple[float, float, float, int, int]] = {
+    "US":             (0.42, 0.02, 0.35, 500, 4000),
+    "Canada":         (0.10, 0.03, 0.35, 400, 3000),
+    "Mexico":         (0.08, 0.10, 0.45, 200, 2000),
+    "China":          (0.10, 0.25, 0.60, 120, 1500),
+    "Vietnam":        (0.05, 0.25, 0.60,  90, 1200),
+    "HighRiskLand":   (0.09, 0.55, 0.95,  10,  500),
+    "OffshoreCenter": (0.09, 0.60, 0.95,  20,  600),
+    "TradeRiskHub":   (0.07, 0.50, 0.92,  15,  500),
+}
+_SYN_NAICS = ("423830", "541611", "425120", "424410", "236220", "522390",
+              "551112", "423450", "484110", "493110", "311111", "423510")
+
+
+def _synthetic_negative_counterparties(n: int, rng: np.random.Generator) -> pd.DataFrame:
+    """Legitimate counterparties spanning the country/risk/age space.
+
+    These are negatives: they populate every attribute value with many exemplars
+    so the ``has_country``/``has_risk_band``/``has_age_band`` operators have the
+    contrastive signal to learn a stable, seed-robust geometry.
+    """
+    countries = list(_COUNTRY_PROFILE)
+    weights = np.array([_COUNTRY_PROFILE[c][0] for c in countries])
+    weights = weights / weights.sum()
+    rows = []
+    for i in range(n):
+        ctry = str(rng.choice(countries, p=weights))
+        _, r_lo, r_hi, a_lo, a_hi = _COUNTRY_PROFILE[ctry]
+        risk = float(np.clip(rng.uniform(r_lo, r_hi) + rng.normal(0.0, 0.05), 0.01, 0.98))
+        rows.append({
+            "counterparty_id": f"PSYN{i + 1:04d}",
+            "name": f"Synthetic {ctry} Entity {i + 1}",
+            "country": ctry,
+            "industry": "Commercial",
+            "naics": str(rng.choice(_SYN_NAICS)),
+            "risk_score": round(risk, 3),
+            "age_days": int(rng.integers(a_lo, a_hi)),
+            "adverse_media": int(rng.random() < 0.03),
+        })
+    return pd.DataFrame(rows)
+
+
+def _synthetic_negative_customers(n: int, rng: np.random.Generator) -> tuple[pd.DataFrame, pd.DataFrame]:
+    crows, arows = [], []
+    for i in range(n):
+        cid, aid = f"CSYN{i + 1:04d}", f"ASYN{i + 1:04d}"
+        crows.append({
+            "customer_id": cid, "name": f"Synthetic Business {i + 1}",
+            "industry": "Commercial", "naics": str(rng.choice(_SYN_NAICS)),
+            "expected_counterparty_naics": "", "expected_monthly_volume": int(rng.integers(100_000, 3_000_000)),
+            "expected_geographies": "US", "segment": "Small Business",
+        })
+        arows.append({"account_id": aid, "customer_id": cid, "account_type": "Operating"})
+    return pd.DataFrame(crows), pd.DataFrame(arows)
+
+
+def _synthetic_negative_transactions(
+    account_ids: list[str], cp_df: pd.DataFrame, rng: np.random.Generator
+) -> pd.DataFrame:
+    """Benign commercial flows so synthetic entities are embedded through the
+    flow relations too, not only their attribute edges.
+
+    Outbound legs go only to low-risk, established, domestic counterparties, so a
+    synthetic customer never forms a high-risk pass-through shape and stays a
+    genuine negative under every typology.
+    """
+    benign = cp_df.loc[
+        (cp_df.risk_score < 0.3) & (cp_df.age_days > 365) & (cp_df.country == "US"),
+        "counterparty_id",
+    ].tolist()
+    domestic = benign if benign else cp_df.loc[cp_df.risk_score < 0.4, "counterparty_id"].tolist()
+    everyone = cp_df["counterparty_id"].tolist()
+    if not everyone:
+        return pd.DataFrame(columns=["txn_id", "date", "src_type", "src_id", "dst_type", "dst_id", "amount", "channel", "narrative"])
+    base = pd.Timestamp("2026-01-01")
+    rows, k = [], 0
+    for aid in account_ids:
+        for _ in range(int(rng.integers(1, 3))):  # inbound
+            k += 1
+            rows.append({
+                "txn_id": f"TSYN{k:05d}",
+                "date": (base + pd.Timedelta(days=int(rng.integers(0, 120)))).strftime("%Y-%m-%d"),
+                "src_type": "Counterparty", "src_id": str(rng.choice(everyone)),
+                "dst_type": "Account", "dst_id": aid,
+                "amount": float(rng.integers(20_000, 800_000)), "channel": "Wire", "narrative": "payment received",
+            })
+        for _ in range(int(rng.integers(2, 5))):  # benign outbound to domestic low-risk
+            k += 1
+            pool = domestic if domestic else everyone
+            rows.append({
+                "txn_id": f"TSYN{k:05d}",
+                "date": (base + pd.Timedelta(days=int(rng.integers(0, 120)))).strftime("%Y-%m-%d"),
+                "src_type": "Account", "src_id": aid,
+                "dst_type": "Counterparty", "dst_id": str(rng.choice(pool)),
+                "amount": float(rng.integers(10_000, 600_000)),
+                "channel": str(rng.choice(["Wire", "ACH"])), "narrative": "vendor payment",
+            })
+    return pd.DataFrame(rows)
+
+
+def build_synthetic_dataset(
+    include_controls: bool = True,
+    *,
+    n_synthetic_counterparties: int = 0,
+    n_synthetic_customers: int = 0,
+    augment_seed: int = 17,
+) -> SyntheticDataset:
     """Construct the deterministic tutorial dataset.
 
     When `include_controls` is True (default), append ten clean control-group
     customers so the dataset supports Type I (false positive) estimation.
     Set False to recover the original suspicious-only fixture.
+
+    `n_synthetic_counterparties` / `n_synthetic_customers` append legitimate
+    synthetic negatives (deterministic in `augment_seed`) that enrich the
+    attribute and flow corpus for contrastive representation learning. They are
+    absent from the ground truth, so they are negative for every typology. Both
+    default to zero, leaving the hand-authored fixture and its ground truth
+    unchanged.
     """
     customers = _customers()
     accounts = _accounts()
@@ -551,6 +669,21 @@ def build_synthetic_dataset(include_controls: bool = True) -> SyntheticDataset:
         counterparties = pd.concat([counterparties, _control_counterparties()], ignore_index=True)
         txns_parts.append(_control_transactions())
         docs_parts.append(_control_documents())
+
+    if n_synthetic_counterparties or n_synthetic_customers:
+        rng = np.random.default_rng(augment_seed)
+        if n_synthetic_counterparties:
+            counterparties = pd.concat(
+                [counterparties, _synthetic_negative_counterparties(n_synthetic_counterparties, rng)],
+                ignore_index=True,
+            )
+        if n_synthetic_customers:
+            syn_cust, syn_acct = _synthetic_negative_customers(n_synthetic_customers, rng)
+            customers = pd.concat([customers, syn_cust], ignore_index=True)
+            accounts = pd.concat([accounts, syn_acct], ignore_index=True)
+            txns_parts.append(
+                _synthetic_negative_transactions(syn_acct["account_id"].tolist(), counterparties, rng)
+            )
 
     txns = pd.concat(txns_parts, ignore_index=True)
     txns["date"] = pd.to_datetime(txns["date"])

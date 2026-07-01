@@ -7,6 +7,7 @@ from typing import List, Mapping
 import numpy as np
 
 from amlkg.entity_resolution import er_confidence
+from amlkg.gms.flow import FlowCycle
 from amlkg.graph.transaction import TransactionKG, node_key
 from amlkg.kg.constraints import (
     Binding,
@@ -92,7 +93,7 @@ def _path_subscores(binding: Binding, kg: TransactionKG, params: Mapping[str, fl
     ages = path_node_ages(path, kg)
     novelty = float(np.mean([1.0 if a <= 180 else 0.0 for a in ages])) if ages else 0.0
     opacity = clamp01(1.0 - (sum(min(1.0, a / 365.0) for a in ages) / max(len(ages), 1)))
-    return {
+    out = {
         "amount": smooth_threshold_high(amount_pres, params["min_amount_preservation"], softness=0.25),
         "time": smooth_threshold_low(elapsed_days, params["max_days"], softness=0.50),
         "risk": conf,
@@ -100,6 +101,32 @@ def _path_subscores(binding: Binding, kg: TransactionKG, params: Mapping[str, fl
         "novelty": novelty,
         "circularity": conf,
     }
+    rotor_flow_scorer = getattr(kg, "_rotor_flow_scorer_cache", None)
+    if rotor_flow_scorer is not None:
+        from amlkg.kg.path_metrics import path_txn_ids
+
+        txn_ids = path_txn_ids(path, kg)
+        amounts = []
+        for u, v in zip(path[:-1], path[1:]):
+            edge = kg.transactions[
+                (kg.transactions.src_id == u.split(":", 1)[1])
+                & (kg.transactions.dst_id == v.split(":", 1)[1])
+            ]
+            if not edge.empty:
+                amounts.append(float(edge.iloc[0].amount))
+        cycle = FlowCycle(
+            origin=path[0].split(":", 1)[1].lower(),
+            terminal=path[-1].split(":", 1)[1].lower(),
+            path=[n.split(":", 1)[1].lower() for n in path],
+            txn_ids=txn_ids,
+            amounts=amounts,
+            length=len(path) - 1,
+            closes_to_related=True,
+            er_confidence=conf,
+            amount_preservation=amount_pres,
+        )
+        out["geometric_circularity"] = rotor_flow_scorer.cycle_geometric_circularity(cycle)
+    return out
 
 
 def _explanation(binding: Binding, kg: TransactionKG, components: Mapping[str, float]) -> str:
@@ -114,11 +141,36 @@ def _explanation(binding: Binding, kg: TransactionKG, components: Mapping[str, f
         object.__setattr__(kg, "_er_graph_cache", build_er_graph(kg))
     er = kg._er_graph_cache  # type: ignore[attr-defined]
     conf = er_confidence(er, node_key("Customer", cust), path[-1])
-    return (
+    text = (
         f"{kg.customer_name.get(cust, cust)} originated a {len(path)-1}-hop cycle: {' -> '.join(labels)}. "
         f"Preserves {amount_pres:.0%} over {elapsed:.1f} days. Terminal linked to origin with conf {conf:.2f}."
     )
+    rotor_flow_scorer = getattr(kg, "_rotor_flow_scorer_cache", None)
+    if rotor_flow_scorer is not None:
+        from amlkg.kg.path_metrics import path_txn_ids
 
+        txn_ids = path_txn_ids(path, kg)
+        amounts = []
+        for u, v in zip(path[:-1], path[1:]):
+            edge = kg.transactions[
+                (kg.transactions.src_id == u.split(":", 1)[1])
+                & (kg.transactions.dst_id == v.split(":", 1)[1])
+            ]
+            if not edge.empty:
+                amounts.append(float(edge.iloc[0].amount))
+        cycle = FlowCycle(
+            origin=path[0].split(":", 1)[1].lower(),
+            terminal=path[-1].split(":", 1)[1].lower(),
+            path=[n.split(":", 1)[1].lower() for n in path],
+            txn_ids=txn_ids,
+            amounts=amounts,
+            length=len(path) - 1,
+            closes_to_related=True,
+            er_confidence=conf,
+            amount_preservation=amount_pres,
+        )
+        text += f" Rotor geometric circularity scored {rotor_flow_scorer.cycle_geometric_circularity(cycle):.2f}."
+    return text
 
 def definition() -> TypologyDefinition:
     pattern = Pattern(

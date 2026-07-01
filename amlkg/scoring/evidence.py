@@ -167,6 +167,8 @@ def evidence_score(
     txn_ids: Iterable[str],
     er_graph: Optional[nx.Graph] = None,
     weights: Optional[Mapping[str, float]] = None,
+    geometric_plausibility: Optional[float] = None,
+    geometric_er: Optional[float] = None,
 ) -> tuple[dict[str, float], float]:
     """Composite evidence-quality score and its sub-component breakdown."""
     subs = {
@@ -176,7 +178,15 @@ def evidence_score(
         "document": document_support_score(kg, txn_ids),
         "temporal": temporal_consistency_score(kg, txn_ids),
     }
+    if geometric_plausibility is not None:
+        subs["geometric_plausibility"] = clamp01(geometric_plausibility)
+    if geometric_er is not None:
+        subs["geometric_er"] = clamp01(geometric_er)
     w = dict(weights) if weights else {"er": 0.30, "completeness": 0.20, "source": 0.10, "document": 0.25, "temporal": 0.15}
+    if geometric_plausibility is not None and "geometric_plausibility" not in w:
+        w["geometric_plausibility"] = 0.15
+    if geometric_er is not None and "geometric_er" not in w:
+        w["geometric_er"] = 0.10
     total = sum(w.get(k, 0.0) for k in subs)
     composite = sum(subs[k] * w.get(k, 0.0) for k in subs) / total if total else 0.5
     return subs, clamp01(composite)

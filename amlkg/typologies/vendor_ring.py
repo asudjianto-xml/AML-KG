@@ -92,11 +92,17 @@ class VendorRingMatcher(Matcher):
 
             volume_mult = total_paid / max(kg.expected_vol.get(cust, total_paid), 1.0)
             peer_dev = peer_deviation_score(total_paid, peer_volumes(kg, cust))
-            ctx_s = context_score(self_dev=0.5, peer_dev=peer_dev, kyc_inc=smooth_threshold_high(volume_mult, 0.5, softness=0.50), history_change=customer_history_change_score(kg, cust))
-
             txn_ids = grp.txn_id.tolist() + downstream.txn_id.tolist()
             evidence_nodes = kg.evidence_nodes_for_txns(txn_ids[:20])
-            ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids)
+            geo_context = self._geometric_context_inputs(kg, customer_id=cust, evidence_nodes=evidence_nodes)
+            ctx_s = context_score(
+                self_dev=0.5,
+                peer_dev=peer_dev,
+                kyc_inc=smooth_threshold_high(volume_mult, 0.5, softness=0.50),
+                history_change=customer_history_change_score(kg, cust),
+                geometric_contradiction=geo_context.get("geometric_contradiction"),
+            )
+            ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids, customer_id=cust)
 
             present_optional = []
             if near_threshold_share >= 0.10:
@@ -127,6 +133,7 @@ class VendorRingMatcher(Matcher):
                     "total_paid": total_paid,
                     "volume_multiple": volume_mult,
                     "structural_optional_present": ",".join(present_optional),
+                    **geo_context,
                 },
                 explanation=explanation,
                 hard_gates_passed=gate_result.passed,

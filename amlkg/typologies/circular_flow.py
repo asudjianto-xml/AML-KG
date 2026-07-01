@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from amlkg.entity_resolution import build_er_graph, er_confidence
+from amlkg.gms.flow import FlowCycle
 from amlkg.graph.flow import build_flow_graph
 from amlkg.graph.transaction import TransactionKG, node_key
 from amlkg.scoring.components import path_amount_preservation
@@ -20,6 +21,26 @@ from amlkg.typologies.base import Matcher, MatchResult
 
 class CircularFlowMatcher(Matcher):
     typology_id = "TYP_CIRCULAR_FLOW"
+
+    @staticmethod
+    def _make_flow_cycle(
+        path: list[str],
+        txn_ids: list[str],
+        amounts: list[float],
+        related_conf: float,
+    ) -> FlowCycle:
+        ents = [n.split(":", 1)[1].lower() for n in path]
+        return FlowCycle(
+            origin=ents[0],
+            terminal=ents[-1],
+            path=ents,
+            txn_ids=list(txn_ids),
+            amounts=list(amounts),
+            length=len(path) - 1,
+            closes_to_related=True,
+            er_confidence=related_conf,
+            amount_preservation=path_amount_preservation(amounts),
+        )
 
     def _gates(self) -> List[HardGate]:
         c = self.typology.constraints
@@ -88,6 +109,11 @@ class CircularFlowMatcher(Matcher):
                         risk_s = related_s  # close-back-to-related is the dominant risk signal here
 
                         constraints_s = float(np.mean([amount_s, time_s, related_s]))
+                        geometric_circularity = None
+                        if self._rotor_flow_scorer is not None:
+                            cycle = self._make_flow_cycle(path, txn_ids, amounts, related_conf)
+                            geometric_circularity = self._rotor_flow_scorer.cycle_geometric_circularity(cycle)
+
                         path_s = self._path_score({
                             "amount": amount_s,
                             "time": time_s,
@@ -95,17 +121,23 @@ class CircularFlowMatcher(Matcher):
                             "opacity": opacity_s,
                             "novelty": novelty_s,
                             "circularity": related_s,  # the close-back IS the circularity signal
-                        })
+                        }, geometric_circularity=geometric_circularity)
 
                         kyc_inc = kyc_inconsistency_score(
                             kg, cust,
                             counterparty_country=kg.endpoint_country(*target.split(":", 1)),
                             observed_amount=amounts[0],
                         )
-                        ctx_s = context_score(self_dev=0.5, peer_dev=0.5, kyc_inc=kyc_inc, history_change=customer_history_change_score(kg, cust))
-
                         evidence_nodes = kg.evidence_nodes_for_txns(txn_ids)
-                        ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids)
+                        geo_context = self._geometric_context_inputs(kg, customer_id=cust, evidence_nodes=evidence_nodes)
+                        ctx_s = context_score(
+                            self_dev=0.5,
+                            peer_dev=0.5,
+                            kyc_inc=kyc_inc,
+                            history_change=customer_history_change_score(kg, cust),
+                            geometric_contradiction=geo_context.get("geometric_contradiction"),
+                        )
+                        ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids, customer_id=cust)
 
                         present_optional = []
                         if related_conf >= 0.85:
@@ -124,6 +156,8 @@ class CircularFlowMatcher(Matcher):
                             f"Path preserves {amount_pres:.0%} of funds over {elapsed_days:.1f} days. "
                             f"Terminal entity linked to originator with confidence {related_conf:.2f}."
                         )
+                        if geometric_circularity is not None:
+                            explanation += f" Rotor geometric circularity scored {geometric_circularity:.2f}."
                         result = self._build_match(
                             kg,
                             customer_id=cust,
@@ -136,7 +170,9 @@ class CircularFlowMatcher(Matcher):
                                 "amount_preservation": amount_pres,
                                 "related_confidence": related_conf,
                                 "first_amount": amounts[0],
+                                "geometric_circularity": geometric_circularity,
                                 "structural_optional_present": ",".join(present_optional),
+                                **geo_context,
                             },
                             explanation=explanation,
                             hard_gates_passed=gate_result.passed,

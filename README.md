@@ -39,6 +39,24 @@ alerts = amlkg.alerts_dataframe(matches)
 print(alerts.head())
 ```
 
+Geometry-enabled pipeline:
+
+```python
+from amlkg import build_geometry_enabled_pipeline, build_synthetic_dataset, build_transaction_kg
+
+kg = build_transaction_kg(build_synthetic_dataset())
+pipeline = build_geometry_enabled_pipeline(kg)
+matches = pipeline.run_matchers(kg)
+leads = pipeline.discover_leads(kg)
+benchmark = pipeline.benchmark(kg)
+```
+
+This geometry stack now includes:
+
+- a broad heterogeneous `MixtureKGE` memory for plausibility and discovery
+- a rotor flow store for circular-path composition
+- a rotor ownership store for inverse contradiction on `owns_account` / `owned_by`
+
 ## Documentation
 
 - **[`docs/user_guide.md`](docs/user_guide.md)** — install, three-minute
@@ -49,6 +67,8 @@ print(alerts.head())
   calibration), extension points.
 - **[`docs/api.md`](docs/api.md)** — module-by-module reference: every
   public function and class with signatures and brief descriptions.
+- **[`docs/capstone_geometric_aml.md`](docs/capstone_geometric_aml.md)** —
+  capstone chapter framing for the truthful hybrid geometric AML system.
 
 ## Tutorials
 
@@ -59,6 +79,10 @@ print(alerts.head())
   evidence and context sub-scores: NAICS-based industry mismatch, real
   document support, per-source reliability ratings, history-change PSI,
   and Platt / isotonic calibration of final scores.
+- **`notebooks/aml_geometric_capstone.ipynb`** — capstone case study:
+  train the geometry-enabled AML pipeline, inspect path geometry and
+  contradiction signals, surface discovery leads, and compare baseline
+  versus geometry-enabled alerts.
 
 ## What's in `amlkg/`
 

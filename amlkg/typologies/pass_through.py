@@ -96,11 +96,17 @@ class RapidPassThroughMatcher(Matcher):
                     counterparty_country=country,
                     observed_amount=float(tin.amount),
                 )
-                ctx_s = context_score(self_dev=self_dev, peer_dev=peer_dev, kyc_inc=kyc_inc, history_change=customer_history_change_score(kg, cust))
-
                 txn_ids = [tin.txn_id, tout.txn_id]
                 evidence_nodes = kg.evidence_nodes_for_txns(txn_ids)
-                ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids)
+                geo_context = self._geometric_context_inputs(kg, customer_id=cust, evidence_nodes=evidence_nodes)
+                ctx_s = context_score(
+                    self_dev=self_dev,
+                    peer_dev=peer_dev,
+                    kyc_inc=kyc_inc,
+                    history_change=customer_history_change_score(kg, cust),
+                    geometric_contradiction=geo_context.get("geometric_contradiction"),
+                )
+                ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids, customer_id=cust)
 
                 # structural score (paper §9.3) over declared optional elements
                 expected = kg.expected_vol.get(cust, float(tin.amount))
@@ -137,6 +143,7 @@ class RapidPassThroughMatcher(Matcher):
                         "volume_multiple": vol_mult,
                         "retained_ratio": retained_ratio,
                         "structural_optional_present": ",".join(present_optional),
+                        **geo_context,
                     },
                     explanation=explanation,
                     hard_gates_passed=gate_result.passed,

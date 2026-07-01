@@ -214,6 +214,49 @@ subgraph pattern, so it may surface candidates the KG path doesn't.
 
 ---
 
+## 4.3 Geometry-enabled path
+
+`amlkg` now includes an optional geometry layer under `amlkg.gms`:
+
+- a **mixture KGE store** for broad heterogeneous AML relations
+- a **per-relation calibration layer** for turning raw scores into probabilities
+- a **rotor flow store** for algebraic composition on `sent_to` / `closes_to`
+- a **rotor ownership store** for inverse contradiction on `owns_account` / `owned_by`
+
+The intended one-shot entry point is:
+
+```python
+from amlkg import build_geometry_enabled_pipeline
+
+pipeline = build_geometry_enabled_pipeline(kg)
+matches = pipeline.run_matchers(kg)
+leads = pipeline.discover_leads(kg)
+benchmark = pipeline.benchmark(kg)
+```
+
+Current fusion points:
+
+- **Evidence** can include `geometric_plausibility` and `geometric_er`
+- **Circular-flow path scoring** can include `geometric_circularity` from the rotor flow store
+- **Context scoring** can include `geometric_contradiction` from ownership inverse consistency and functional attribute coherence
+- investigator narratives and alert rows surface these fields explicitly
+
+Current benchmark on the synthetic tutorial dataset, using the `knowlytix`
+GPU environment with 1-epoch teaching-scale training:
+
+- baseline alerts: `33`
+- geometry-enabled alerts: `33`
+- customer recall: unchanged at `1.0`
+- customer false-positive rate: improved from `0.1429` to `0.0714`
+
+So the present geometry layer is not a wholesale rewrite of AML detection; it
+is an external, calibrated structural signal that can suppress false positives
+while preserving seeded suspicious-customer coverage. The key capstone point is
+that composition and contradiction are handled by dedicated operator families,
+not by pretending the heterogeneous mixture is one algebra everywhere.
+
+---
+
 ## 5. Scoring extensions
 
 ### 5.1 NAICS-based industry mismatch (`amlkg.naics`)

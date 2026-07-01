@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import networkx as nx
 
@@ -12,6 +12,12 @@ from amlkg.config import TypologyConfig, get_typology
 from amlkg.graph.transaction import TransactionKG
 from amlkg.scoring.evidence import evidence_score as _evidence_score
 from amlkg.scoring.primitives import clamp01, weighted_average
+
+if TYPE_CHECKING:
+    from amlkg.gms.calibrate import GeometricCalibrationSuite
+    from amlkg.gms.ownership import OwnershipScorer
+    from amlkg.gms.rotor import RotorFlowScorer
+    from amlkg.gms.score import GeometricScorer
 
 
 @dataclass
@@ -44,6 +50,7 @@ class MatchResult:
         }
         row.update({f"score_{k}": v for k, v in self.component_scores.items()})
         row.update({f"metric_{k}": v for k, v in self.metrics.items() if isinstance(v, (int, float, str))})
+        row.update({f"evidence_{k}": v for k, v in self.evidence_subscores.items() if isinstance(v, (int, float, str))})
         return row
 
 
@@ -59,11 +66,22 @@ class Matcher(ABC):
 
     typology_id: str = ""  # set by subclasses
 
-    def __init__(self, er_graph: Optional[nx.Graph] = None) -> None:
+    def __init__(
+        self,
+        er_graph: Optional[nx.Graph] = None,
+        geometric_scorer: Optional["GeometricScorer"] = None,
+        geometric_calibration: Optional["GeometricCalibrationSuite"] = None,
+        ownership_scorer: Optional["OwnershipScorer"] = None,
+        rotor_flow_scorer: Optional["RotorFlowScorer"] = None,
+    ) -> None:
         if not self.typology_id:
             raise ValueError(f"{type(self).__name__} must set typology_id")
         self.typology: TypologyConfig = get_typology(self.typology_id)
         self._er_graph = er_graph  # injected to avoid rebuilding per matcher
+        self._geometric_scorer = geometric_scorer
+        self._geometric_calibration = geometric_calibration
+        self._ownership_scorer = ownership_scorer
+        self._rotor_flow_scorer = rotor_flow_scorer
 
     @abstractmethod
     def match(self, kg: TransactionKG) -> List[MatchResult]: ...
@@ -71,9 +89,32 @@ class Matcher(ABC):
     # --- shared helpers ---
 
     def _compute_evidence(
-        self, kg: TransactionKG, evidence_nodes: List[str], txn_ids: List[str]
+        self,
+        kg: TransactionKG,
+        evidence_nodes: List[str],
+        txn_ids: List[str],
+        *,
+        customer_id: Optional[str] = None,
     ) -> Tuple[Dict[str, float], float]:
-        return _evidence_score(kg, evidence_nodes=evidence_nodes, txn_ids=txn_ids, er_graph=self._er_graph)
+        geometric = {}
+        if customer_id is not None and self._geometric_scorer is not None:
+            from amlkg.gms.fusion import geometric_evidence_inputs
+
+            geometric = geometric_evidence_inputs(
+                customer_id=customer_id,
+                typology_id=self.typology_id,
+                evidence_nodes=evidence_nodes,
+                scorer=self._geometric_scorer,
+                calibration=self._geometric_calibration,
+            )
+        return _evidence_score(
+            kg,
+            evidence_nodes=evidence_nodes,
+            txn_ids=txn_ids,
+            er_graph=self._er_graph,
+            geometric_plausibility=geometric.get("geometric_plausibility"),
+            geometric_er=geometric.get("geometric_er"),
+        )
 
     def _structural_score(self, present_optional: List[str]) -> float:
         """Paper §9.3 structural score using the typology's declared elements.
@@ -89,11 +130,33 @@ class Matcher(ABC):
         )
         return ev.score(present_optional=present_optional)
 
-    def _path_score(self, subscores: Dict[str, float]) -> float:
+    def _path_score(self, subscores: Dict[str, float], *, geometric_circularity: float | None = None) -> float:
         """Paper §9.5 weighted path score using the typology's path_weights."""
         from amlkg.scoring.components import path_score as _path_score_fn
 
-        return _path_score_fn(subscores, self.typology.path_weights)
+        return _path_score_fn(
+            subscores,
+            self.typology.path_weights,
+            geometric_circularity=geometric_circularity,
+        )
+
+    def _geometric_context_inputs(
+        self,
+        kg: TransactionKG,
+        *,
+        customer_id: str,
+        evidence_nodes: List[str],
+    ) -> Dict[str, float]:
+        from amlkg.gms.fusion import geometric_context_inputs
+
+        return geometric_context_inputs(
+            kg,
+            customer_id=customer_id,
+            evidence_nodes=evidence_nodes,
+            scorer=self._geometric_scorer,
+            calibration=self._geometric_calibration,
+            ownership_scorer=self._ownership_scorer,
+        )
 
     def _build_match(
         self,

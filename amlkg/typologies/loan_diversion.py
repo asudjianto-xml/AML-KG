@@ -91,16 +91,17 @@ class LoanDiversionMatcher(Matcher):
                 risk_accumulation(risks),
             ]))
             path_s = clamp01(risk_accumulation(risks))
+            txn_ids = [loan.txn_id] + downstream.txn_id.tolist()
+            evidence_nodes = kg.evidence_nodes_for_txns(txn_ids)
+            geo_context = self._geometric_context_inputs(kg, customer_id=cust, evidence_nodes=evidence_nodes)
             ctx_s = context_score(
                 self_dev=0.5,
                 peer_dev=0.5,
                 kyc_inc=smooth_threshold_high(diversion_share, 0.10, softness=0.40),
                 history_change=customer_history_change_score(kg, cust),
+                geometric_contradiction=geo_context.get("geometric_contradiction"),
             )
-
-            txn_ids = [loan.txn_id] + downstream.txn_id.tolist()
-            evidence_nodes = kg.evidence_nodes_for_txns(txn_ids)
-            ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids)
+            ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids, customer_id=cust)
 
             explanation = (
                 f"{kg.customer_name[cust]} received ${loan.amount:,.0f} in {loan.channel} ({loan.narrative}). "
@@ -119,6 +120,7 @@ class LoanDiversionMatcher(Matcher):
                     "diverted_amount": diverted_amount,
                     "max_elapsed_days": max_elapsed,
                     "downstream_count": int(len(downstream)),
+                    **geo_context,
                 },
                 explanation=explanation,
                 hard_gates_passed=gate_result.passed,

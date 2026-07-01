@@ -51,6 +51,10 @@ notebooks = [
     "nbformat>=5.9",
     "nbclient>=0.9",
 ]
+geometric = [
+    "kge-geometric>=0.3.0",
+    "torch>=2.2",
+]
 
 [project.urls]
 Homepage = "https://github.com/asudjianto-xml/AML-KG"

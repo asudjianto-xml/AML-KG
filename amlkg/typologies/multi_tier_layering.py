@@ -104,10 +104,16 @@ class MultiTierLayeringMatcher(Matcher):
 
                         first_amount = m["amounts"][0]
                         peer_dev = peer_deviation_score(first_amount, peer_volumes(kg, cust))
-                        ctx_s = context_score(self_dev=0.5, peer_dev=peer_dev, kyc_inc=smooth_threshold_high(first_amount / max(kg.expected_vol.get(cust, first_amount), 1.0), 1.0, softness=0.50), history_change=customer_history_change_score(kg, cust))
-
                         evidence_nodes = kg.evidence_nodes_for_txns(m["txn_ids"])
-                        ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, m["txn_ids"])
+                        geo_context = self._geometric_context_inputs(kg, customer_id=cust, evidence_nodes=evidence_nodes)
+                        ctx_s = context_score(
+                            self_dev=0.5,
+                            peer_dev=peer_dev,
+                            kyc_inc=smooth_threshold_high(first_amount / max(kg.expected_vol.get(cust, first_amount), 1.0), 1.0, softness=0.50),
+                            history_change=customer_history_change_score(kg, cust),
+                            geometric_contradiction=geo_context.get("geometric_contradiction"),
+                        )
+                        ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, m["txn_ids"], customer_id=cust)
 
                         present_optional = []
                         if m["hops"] >= 4:
@@ -129,7 +135,7 @@ class MultiTierLayeringMatcher(Matcher):
                             txn_ids=m["txn_ids"],
                             evidence_nodes=evidence_nodes,
                             components={"structure": struct_s, "constraints": constraints_s, "path": path_s, "context": ctx_s, "evidence": ev_s},
-                            metrics={k: v for k, v in m.items() if k not in ("txn_ids", "amounts")},
+                            metrics={**{k: v for k, v in m.items() if k not in ("txn_ids", "amounts")}, **geo_context},
                             explanation=explanation,
                             hard_gates_passed=gate_result.passed,
                             evidence_subscores=ev_subs,

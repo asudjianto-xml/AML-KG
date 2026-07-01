@@ -128,10 +128,16 @@ class ShellClusterMatcher(Matcher):
 
             country = kg.endpoint_country(terminal.dst_type, terminal.dst_id)
             kyc_inc = kyc_inconsistency_score(kg, cust, counterparty_country=country, observed_amount=total_flow)
-            ctx_s = context_score(self_dev=0.5, peer_dev=0.5, kyc_inc=kyc_inc, history_change=customer_history_change_score(kg, cust))
-
             evidence_nodes = kg.evidence_nodes_for_txns(chain_txn_ids)
-            ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, chain_txn_ids)
+            geo_context = self._geometric_context_inputs(kg, customer_id=cust, evidence_nodes=evidence_nodes)
+            ctx_s = context_score(
+                self_dev=0.5,
+                peer_dev=0.5,
+                kyc_inc=kyc_inc,
+                history_change=customer_history_change_score(kg, cust),
+                geometric_contradiction=geo_context.get("geometric_contradiction"),
+            )
+            ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, chain_txn_ids, customer_id=cust)
 
             present_optional = []
             if terminal_risk >= 0.70:
@@ -158,6 +164,7 @@ class ShellClusterMatcher(Matcher):
                     "entity_count": entity_count,
                     "total_flow": total_flow,
                     "amount_preservation": amount_pres,
+                    **geo_context,
                     "shared_links": shared_links,
                     "terminal_risk": terminal_risk,
                     "structural_optional_present": ",".join(present_optional),

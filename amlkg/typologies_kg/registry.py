@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, List
-
+from typing import TYPE_CHECKING, Dict, List
 from amlkg.graph.transaction import TransactionKG
 from amlkg.kg.engine import DetectionEngine, EngineMatch
 from amlkg.kg.typology_def import TypologyDefinition
@@ -22,6 +21,12 @@ from amlkg.typologies_kg import (
     treasury_concentration,
     vendor_ring,
 )
+
+if TYPE_CHECKING:
+    from amlkg.gms.calibrate import GeometricCalibrationSuite
+    from amlkg.gms.ownership import OwnershipScorer
+    from amlkg.gms.rotor import RotorFlowScorer
+    from amlkg.gms.score import GeometricScorer
 
 
 DEFINITIONS: Dict[str, TypologyDefinition] = {}
@@ -54,8 +59,21 @@ def build_typology_kg_definitions() -> List[TypologyDefinition]:
     return list(DEFINITIONS.values())
 
 
-def run_all_definitions(kg: TransactionKG) -> List[EngineMatch]:
-    engine = DetectionEngine(kg)
+def run_all_definitions(
+    kg: TransactionKG,
+    *,
+    geometric_scorer: "GeometricScorer" | None = None,
+    geometric_calibration: "GeometricCalibrationSuite" | None = None,
+    ownership_scorer: "OwnershipScorer" | None = None,
+    rotor_flow_scorer: "RotorFlowScorer" | None = None,
+) -> List[EngineMatch]:
+    engine = DetectionEngine(
+        kg,
+        geometric_scorer=geometric_scorer,
+        geometric_calibration=geometric_calibration,
+        ownership_scorer=ownership_scorer,
+        rotor_flow_scorer=rotor_flow_scorer,
+    )
     out: List[EngineMatch] = []
     for d in DEFINITIONS.values():
         out.extend(engine.run(d))

@@ -83,10 +83,16 @@ class HiddenRelatedPartyMatcher(Matcher):
 
                         country = kg.endpoint_country(*target.split(":", 1))
                         kyc_inc = kyc_inconsistency_score(kg, cust, counterparty_country=country, observed_amount=first_amount)
-                        ctx_s = context_score(self_dev=0.5, peer_dev=0.5, kyc_inc=kyc_inc, history_change=customer_history_change_score(kg, cust))
-
                         evidence_nodes = kg.evidence_nodes_for_txns(txn_ids)
-                        ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids)
+                        geo_context = self._geometric_context_inputs(kg, customer_id=cust, evidence_nodes=evidence_nodes)
+                        ctx_s = context_score(
+                            self_dev=0.5,
+                            peer_dev=0.5,
+                            kyc_inc=kyc_inc,
+                            history_change=customer_history_change_score(kg, cust),
+                            geometric_contradiction=geo_context.get("geometric_contradiction"),
+                        )
+                        ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids, customer_id=cust)
 
                         labels = [F.nodes[n].get("label", n) for n in path]
                         explanation = (
@@ -105,6 +111,7 @@ class HiddenRelatedPartyMatcher(Matcher):
                                 "amount": first_amount,
                                 "related_confidence": related_conf,
                                 "amount_preservation": amount_pres,
+                                **geo_context,
                             },
                             explanation=explanation,
                             hard_gates_passed=gate_result.passed,

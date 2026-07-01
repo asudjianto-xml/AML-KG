@@ -69,12 +69,18 @@ class AchMicrostructuringMatcher(Matcher):
 
             total = float(relevant.amount.sum())
             peer_dev = peer_deviation_score(total, peer_volumes(kg, cust))
-            ctx_s = context_score(self_dev=0.5, peer_dev=peer_dev, kyc_inc=smooth_threshold_high(near_share, 0.50, softness=0.30), history_change=customer_history_change_score(kg, cust))
-
             txn_ids = relevant.txn_id.tolist()
             # Limit evidence node payload for plotting
             evidence_nodes = kg.evidence_nodes_for_txns(txn_ids[:25])
-            ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids)
+            geo_context = self._geometric_context_inputs(kg, customer_id=cust, evidence_nodes=evidence_nodes)
+            ctx_s = context_score(
+                self_dev=0.5,
+                peer_dev=peer_dev,
+                kyc_inc=smooth_threshold_high(near_share, 0.50, softness=0.30),
+                history_change=customer_history_change_score(kg, cust),
+                geometric_contradiction=geo_context.get("geometric_contradiction"),
+            )
+            ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids, customer_id=cust)
 
             explanation = (
                 f"{kg.customer_name[cust]} made {count} payments under ${threshold:,.0f} from {acct} "
@@ -92,6 +98,7 @@ class AchMicrostructuringMatcher(Matcher):
                     "near_threshold_share": near_share,
                     "span_days": span_days,
                     "total_amount": total,
+                    **geo_context,
                 },
                 explanation=explanation,
                 hard_gates_passed=gate_result.passed,

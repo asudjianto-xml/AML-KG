@@ -15,6 +15,7 @@ from amlkg import (
     SyntheticDataset, build_synthetic_dataset,
     TransactionKG, build_transaction_kg,
     build_typology_kg, build_flow_graph,
+    GeometryEnabledPipeline, build_geometry_enabled_pipeline,
     Matcher, MatchResult,
     run_all_matchers, alerts_dataframe, build_matchers,
     aggregate_customer_risk,
@@ -27,6 +28,8 @@ from amlkg import (
 | `TYPOLOGIES` | `Dict[str, TypologyConfig]` — registry of all 12 typology configs |
 | `TypologyConfig` | Frozen dataclass with weights, constraints, structural elements, alert threshold |
 | `get_typology(typology_id)` | Lookup one config; raises KeyError if missing |
+| `build_geometry_enabled_pipeline(kg, ...)` | Train the KGE components and return a convenience pipeline wrapper |
+| `GeometryEnabledPipeline` | Convenience wrapper exposing `run_matchers`, `discover_leads`, and `benchmark` |
 | `__version__` | Package version string |
 
 ---

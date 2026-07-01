@@ -86,11 +86,17 @@ class CorridorShiftMatcher(Matcher):
 
                 peer_dev = peer_deviation_score(float(r.amount), peer_volumes(kg, cust))
                 kyc_inc = kyc_inconsistency_score(kg, cust, counterparty_country=country, observed_amount=float(r.amount))
-                ctx_s = context_score(self_dev=0.5, peer_dev=peer_dev, kyc_inc=kyc_inc, history_change=customer_history_change_score(kg, cust))
-
                 txn_ids = [r.txn_id]
                 evidence_nodes = kg.evidence_nodes_for_txns(txn_ids)
-                ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids)
+                geo_context = self._geometric_context_inputs(kg, customer_id=cust, evidence_nodes=evidence_nodes)
+                ctx_s = context_score(
+                    self_dev=0.5,
+                    peer_dev=peer_dev,
+                    kyc_inc=kyc_inc,
+                    history_change=customer_history_change_score(kg, cust),
+                    geometric_contradiction=geo_context.get("geometric_contradiction"),
+                )
+                ev_subs, ev_s = self._compute_evidence(kg, evidence_nodes, txn_ids, customer_id=cust)
 
                 explanation = (
                     f"{kg.customer_name[cust]} (declared geography: {expected or 'US'}) sent ${r.amount:,.0f} "
@@ -109,6 +115,7 @@ class CorridorShiftMatcher(Matcher):
                         "country": country,
                         "counterparty_risk": risk,
                         "counterparty_age_days": age,
+                        **geo_context,
                     },
                     explanation=explanation,
                     hard_gates_passed=gate_result.passed,
